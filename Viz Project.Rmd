@@ -1,0 +1,153 @@
+---
+title: "COVID Visalization Project Code"
+author: "Kaily Rosal"
+date: "2024-04-25"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+Data: 
+
+File name: OxCGRT_compact_subnational_v1.csv 
+
+Oxford COVID-19 Government Response Tracker, Blavatnik School of Government, University of Oxford
+
+Source link: https://github.com/OxCGRT/covid-policy-dataset
+
+
+
+File name: NST-EST2023-ALLDATA.csv
+
+Modified to: Population by state.csv
+
+Source link: https://www.census.gov/data/datasets/time-series/demo/popest/2020s-national-total.html
+
+
+
+```{r}
+library(readr)
+library(tidyverse)
+library(lubridate)
+library(dplyr)
+library(ggplot2)
+library(forcats)
+require(usmap)
+library(viridis)
+```
+
+
+```{r}
+data3 <- read_csv("~/Desktop/spring project covid/covid-policy-dataset-main/data/timeseries_indices/OxCGRT_compact_subnational_v1.csv")
+```
+
+```{r}
+#names(data3) #for column names
+```
+
+```{r}
+#cleaning of the data3 file 
+data3$Date <- strptime(data3$Date, '%Y%m%d')
+data3$year <- year(data3$Date)
+data3$monthname <- month(data3$Date, label = TRUE)
+data3$month <- month(data3$Date)
+data3$day<- day(data3$Date)
+```
+
+```{r}
+#data3 filtered
+data4allus <-data3 %>% 
+  filter(CountryCode == "USA", Jurisdiction == "NAT_TOTAL") 
+```
+
+```{r}
+#confirmed covid deaths by month in every year in US #########################
+ggplot(data4allus, aes(x=day, y=ConfirmedCases, col=as.factor(year))) +  
+  geom_line() + 
+  facet_grid(~monthname) +
+  ggtitle("US Covid Confirmed Case Count per Month and Year")
+```
+
+```{r}
+#Covid cases per population est in said year. Combining Census data with data3 
+all_data <-data3 %>% 
+  filter(CountryCode == "USA") 
+datapop <- read_csv("Population by state.csv")
+data6 <- datapop %>% pivot_longer(cols = 2:4, names_to = c("year"), values_to = "population") %>% mutate(year = as.numeric(year))
+
+datapopfinal <- left_join(all_data, data6, by=c("RegionName","year")) %>% drop_na(RegionName)
+
+datapop1 <-datapopfinal %>% filter(Date %in% c("2022-01-01","2022-01-30")) 
+```
+
+
+
+
+
+```{r}
+#Map 1, Jan 1 and Jan 30 Comparison
+datapop1 <-datapopfinal %>% filter(Date %in% c("2022-01-01","2022-01-30")) 
+
+data2 <-datapop1 %>% mutate(abbr = substring(RegionCode, 4)) %>% drop_na(RegionName)
+
+map <- us_map(regions = "states")
+map_data2 <-left_join(data2, map, by="abbr")
+data <-map_data2 %>% select(fips, abbr, full, ConfirmedCases, Date, population) %>% drop_na(full) %>% 
+  mutate(Cases = (ConfirmedCases/(population/100000))) %>% 
+  mutate(Cases = Cases/1000)
+
+
+plot_usmap(data = data, values = "Cases", labels = FALSE) + facet_wrap(~Date) + scale_fill_viridis_c() + ggtitle("Covid Cases per 100 throughout Jan 2022")
+```
+
+```{r}
+datatry <-datapopfinal %>% 
+  filter(year == 2022, monthname == "Jan", day %in% c(1,30)) %>% 
+  group_by(RegionName, monthname, day) %>% 
+  mutate(Cases = ConfirmedCases) %>% 
+  select(RegionName,RegionCode, day, Cases, population) %>% 
+  pivot_wider(names_from = day, values_from = Cases) %>% 
+  mutate(CaseChange= `30`-`1`) %>% rename("Jan 30 2022" = `30`, "Jan 1 2022" = `1`) %>% 
+  mutate(Cases=CaseChange/(population/100000)) %>% drop_na(RegionName) %>% mutate(Cases = Cases/1000) %>% 
+  rowwise() %>% mutate(bin=cut(Cases, breaks = seq(from = 1, to =12,length.out =12) ,include.lowest =TRUE)) %>% 
+  rename(`Case Change per 100` =bin)
+```
+
+```{r}
+data2 <-datatry %>% mutate(abbr = substring(RegionCode, 4))
+
+
+map <- us_map(regions = "states")
+map_data2 <-left_join(data2, map, by="abbr")
+data <-map_data2 %>% select(fips, abbr, full, Cases, `Case Change per 100`, Cases)%>% drop_na(full) 
+```
+
+```{r}
+#More maps 
+plot_usmap(data = data, values = "Case Change per 100", labels = FALSE)+ ggtitle("Covid Cases per 100 Difference from Early to Late Jan 2022")
+plot_usmap(data = data, include= .northeast_region, values = "Case Change per 100", labels = TRUE) +
+  theme(legend.position="none") 
+```
+
+
+```{r}
+#line graphs comparing rhode island and maine 
+
+datapopfinal%>% filter(RegionName %in% c("Rhode Island", "Maine")) %>% 
+  filter(RegionName %in% c("Rhode Island", "Maine")) %>% 
+  mutate(GovernmentResponseIndex_Average = as.numeric(GovernmentResponseIndex_Average)) %>% filter(monthname=="Jan", year==2022) %>% 
+  ggplot(aes(x =day, y=GovernmentResponseIndex_Average, col=RegionName)) +
+  geom_smooth() +
+  labs(title="Government Response Index Average from Jan 1 2022 to Jan 30 2022", x="Day", y="Government Response Index Average") +
+  theme_classic()
+```
+
+```{r}
+#bar graph of both January 1 and 30 2022 Confirmed Covid Cases per 100,000
+datapopfinal%>% filter(RegionName %in% c("Rhode Island", "Maine")) %>%  mutate(PopulationVaccinated = as.numeric(PopulationVaccinated)) %>% 
+  filter(Date %in% c("2022-01-01", "2022-01-30")) %>% ggplot(aes(x =as.factor(Date), y=PopulationVaccinated, fill=RegionName)) +
+  geom_bar(stat = "identity", position = 'dodge') +
+  labs(title="Percent of Population Vaccinated as of Jan 1 2022 & Jan 30 2022", x="Date", y="% Population Vaccinated")+
+  coord_cartesian(ylim=c(40,80)) +
+  theme_classic()
+```
